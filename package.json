@@ -1,0 +1,12 @@
+{
+  "name": "kiraan-miniapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "KIRAANpp Telegram Mini App (static)",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
