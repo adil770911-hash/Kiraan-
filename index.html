@@ -131,73 +131,8 @@ var SUPPORT_PHONE='+996704448998';
 var BOT_USERNAME='Kiraan_kg_bot';
 var CHANNEL_URL='https://t.me/kiraan_kg';
 var FAV_KEY='kyraan_favorites_v1', USER_KEY='kyraan_user_v1', LOCAL_BOARD_KEY='kyraan_local_board_v1';
+var ACCESS_KEY='kyraan_access_v1';
 var DISCLAIMER='КЫРАААН не несёт ответственности за транзакции. Обязательно убедитесь по видео/звонку перед оплатой и получением товара.';
-
-/* ═══════════════ WA-РАССЫЛКА (НЕОБЯЗАТЕЛЬНАЯ, НИЧЕГО НЕ БЛОКИРУЕТ) ═══════════════ */
-function waGuard(){return true;}
-function renderWABanner(){return '';}
-function handleShareClick(text){
-  var url='https://wa.me/?text='+encodeURIComponent(text);
-  if(TG&&TG.openLink)TG.openLink(url);else window.open(url,'_blank');
-}
-function buildGenericShareText(){return '🦅 КЫРАААН\n\nЗакажи услуги, найди запчасти, вызови мастера.\n\n📍 Бишкек и весь Кыргызстан\n💬 Поддержка: @'+ADMIN_TG_USERNAME+'\n\n⚠️ '+DISCLAIMER;}
-function buildShareText(place,loc){
-  var lines=['🦅 КЫРАААН','',place.name];
-  if(loc.label)lines.push(loc.label);
-  if(loc.address)lines.push('📍 '+loc.address);
-  if(loc.phone)lines.push('📞 '+loc.phone);
-  var goods=loc.goods?(Array.isArray(loc.goods)?loc.goods:String(loc.goods).split(',')):[];
-  goods=goods.map(function(g){return String(g).trim();}).filter(Boolean).slice(0,10);
-  if(goods.length)lines.push('🛒 '+goods.join(', '));
-  lines.push('');lines.push('⚠️ '+DISCLAIMER);
-  return lines.join('\n');
-}
-
-/* ═══════════════ ЛОКАЛЬНЫЙ КЭШ ДЛЯ МГНОВЕННОЙ ПУБЛИКАЦИИ ДОСОК ═══════════════ */
-function loadLocalBoard(){
-  try{return JSON.parse(localStorage.getItem(LOCAL_BOARD_KEY)||'{}');}catch(e){return {};}
-}
-function saveLocalBoard(obj){
-  try{localStorage.setItem(LOCAL_BOARD_KEY,JSON.stringify(obj));}catch(e){}
-}
-function localBoardAdd(board,item){
-  var db=loadLocalBoard();
-  db[board]=db[board]||[];
-  item.id=item.id||('local_'+Date.now()+'_'+Math.random().toString(36).slice(2,6));
-  item.created_at=item.created_at||new Date().toISOString();
-  db[board].unshift(item);
-  db[board]=db[board].slice(0,50);
-  saveLocalBoard(db);
-  return item;
-}
-function mergeBoardItems(board,serverItems){
-  var db=loadLocalBoard();
-  var local=(db[board]||[]);
-  var seen={};
-  var out=[];
-  (serverItems||[]).forEach(function(it){if(it&&it.id)seen[it.id]=true;out.push(it);});
-  local.forEach(function(it){
-    if(it&&it.id&&seen[it.id])return;
-    if(it&&it.address&&out.some(function(s){return s&&s.address===it.address&&s.client_phone===it.client_phone;}))return;
-    out.push(it);
-  });
-  return out;
-}
-
-/* ═══════════════ ГРУППЫ МАРК ═══════════════ */
-var BRAND_GROUPS={
- japan:['Toyota','Lexus','Honda','Nissan','Mazda','Mitsubishi','Subaru','Suzuki','Daihatsu','Isuzu','Infiniti','Acura'],
- korea:['Kia','Hyundai','Genesis','Daewoo','SsangYong'],
- europe:['Audi','BMW','Mercedes-Benz','Volkswagen','Skoda','Volvo','Renault','Opel','Peugeot','Citroen','Fiat','Land Rover','Porsche','Mini','Alfa Romeo','Lancia','Seat','Bentley','Jaguar'],
- china:['Chery','Geely','Haval','Omoda','Changan','Vivid','BYD','Lixiang','Tank','Exeed','Jetour','Dongfeng','Brilliance','Great Wall','Lifan','Zotye','BAIC','Roewe','MG','NIO','Xpeng'],
- usa:['Chevrolet','Ford','Cadillac','Jeep','Dodge','Chrysler','GMC','Buick','Lincoln','Tesla','Hummer','Pontiac'],
- cis:['Lada','ВАЗ','УАЗ','ГАЗ','КамАЗ','Урал','ЗИЛ','Москвич','ЛуАЗ'],
- trucks:['MAN','Mercedes-Benz','Volvo','Scania','DAF','Renault','KamAZ','Isuzu','Hino','FAW','Shacman','Sinotruk','Howo','Maz','KrAZ','Ural','Gaz'],
- machinery:['Caterpillar','Komatsu','Hitachi','JCB','Doosan','Volvo CE','XCMG','SANY','Shantui','SDLG','Hyundai CE','Kobelco','Case','New Holland','Liebherr','Bobcat','Terex','John Deere','LiuGong','Zoomlion']
-};
-var GROUP_LABELS=[['all','Все'],['japan','🇯🇵 Японские'],['korea','🇰🇷 Корейские'],['europe','🇪🇺 Европейские'],['china','🇨🇳 Китайские'],['usa','🇺🇸 Американские'],['cis','🇷🇺 СНГ'],['trucks','🚛 Грузовые'],['machinery','🚜 Спецтехника']];
-var BREAKDOWN_GROUPS=[['japan','🇯🇵 Японец'],['korea','🇰🇷 Кореец'],['china','🇨🇳 Китаец'],['europe','🇪🇺 Европеец'],['usa','🇺🇸 Американец'],['cis','🇷🇺 СНГ']];
-var LOCATIONS=['Все','Асанбай','Кудайберген','Дордой','Кант','Токмок','Кара-Балта','Сокулук','Покровка','Лебединовка','Кой-Таш','Ленинский р-н','Октябрьский р-н','Первомайский р-н','Свердловский р-н'];
 
 /* ═══════════════ TELEGRAM INIT ═══════════════ */
 var TG=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
@@ -248,72 +183,9 @@ var ACCESS_VERIFIED=false;
 function getUser(){return CURRENT_USER;}
 function saveUser(u){try{localStorage.setItem(USER_KEY,JSON.stringify(u));}catch(e){}}
 function loadUser(){try{return JSON.parse(localStorage.getItem(USER_KEY));}catch(e){return null;}}
-function logout(){localStorage.removeItem(USER_KEY);CURRENT_USER=null;ACCESS_VERIFIED=false;toggleDrawer(false);showLogin();}
-
-/* ═══════════════ ВХОД / ПРОВЕРКА ДОСТУПА ═══════════════ */
-function showLogin(){
-  var nav=document.getElementById('mainNav');if(nav)nav.classList.add('hidden');
-  var hasTg=!!(TG&&TG.initData);
-  document.getElementById('app').innerHTML=
-    '<div class="card" style="text-align:center;margin-top:24px"><div class="login-emoji">🦅</div><h1 style="font-size:22px;margin-top:8px">Вход в КЫРАААН</h1>'
-    +'<p class="muted" style="margin-top:8px">'+(hasTg?'Вы вошли через Telegram. Нажмите «Подтвердить через бота», чтобы пройти проверку.':'Приложение работает только внутри Telegram — откройте его через бота @'+esc(BOT_USERNAME)+'.')+'</p>'
-    +(hasTg?'<button class="btn-tg" style="margin-top:16px" onclick="startBotPhoneVerify()">📱 Подтвердить через @'+esc(BOT_USERNAME)+'</button><button class="btn" style="margin-top:8px" onclick="boot()">🔄 Проверить доступ</button>':'')
-    +'<div id="loginErr" class="err"></div><div class="muted" style="margin-top:14px;font-size:11px">Ручной ввод номера отключён в целях безопасности</div></div>'
-    +'<div class="warn-banner" style="margin-top:16px">⚠️ '+esc(DISCLAIMER)+'</div>';
-}
-
-function showTelegramPhoneScreen(){
-  var nav=document.getElementById('mainNav');if(nav)nav.classList.add('hidden');
-  var tgU=(TG&&TG.initDataUnsafe&&TG.initDataUnsafe.user)||{};
-  document.getElementById('app').innerHTML=
-    '<div class="card" style="text-align:center;margin-top:24px"><div class="login-emoji">🦅</div><h1 style="font-size:22px;margin-top:8px">Здравствуйте, '+esc(tgU.first_name||'друг')+'!</h1>'
-    +'<p class="muted" style="margin-top:8px">Для доступа подтвердите номер через бота @'+esc(BOT_USERNAME)+'.</p>'
-    +'<button class="btn-tg" style="margin-top:16px" onclick="startBotPhoneVerify()">📱 Подтвердить через @'+esc(BOT_USERNAME)+'</button>'
-    +'<button class="btn-ghost" style="margin-top:8px" onclick="boot()">🔄 Проверить доступ</button>'
-    +'<div id="loginErr" class="err"></div></div>'
-    +'<div class="warn-banner" style="margin-top:16px">⚠️ '+esc(DISCLAIMER)+'</div>';
-}
-
-/* НОВОЕ: открывает бота и опрашивает phone-status (без code-флоу) */
-function startBotPhoneVerify(){
-  var errEl=document.getElementById('loginErr');
-  if(errEl){errEl.textContent='';errEl.style.color='#FF6B6B';}
-  if(!TG||!TG.initData){if(errEl)errEl.textContent='Откройте приложение через Telegram';return;}
-  api('request-phone-verification',{}).then(function(){
-    var url='https://t.me/'+BOT_USERNAME+'?start=verify';
-    if(TG.openTelegramLink)TG.openTelegramLink(url);else window.open(url,'_blank');
-    if(errEl){errEl.style.color='#E8B84B';errEl.textContent='Открыли бота @'+BOT_USERNAME+'. Нажмите там «Поделиться номером» и вернитесь.';}
-    var attempts=20;
-    var timer=setInterval(function(){
-      attempts--;
-      api('phone-status',{}).then(function(s){
-        if(s&&s.phone_verified_by_bot){
-          clearInterval(timer);
-          toast('Номер подтверждён ✅');
-          boot();
-        }else if(attempts<=0){clearInterval(timer);}
-      }).catch(function(){if(attempts<=0)clearInterval(timer);});
-    },3000);
-  }).catch(function(e){
-    if(errEl)errEl.textContent='Ошибка: '+e.message;
-  });
-}
-
-function toast(m){
-  var t=document.getElementById('toast');
-  if(!t){t=document.createElement('div');t.id='toast';document.body.appendChild(t);}
-  t.className='toast';t.innerHTML='✅ '+esc(m);
-  clearTimeout(window.__toastTimer);
-  window.__toastTimer=setTimeout(function(){t.className='hidden';},5000);
-}
-function showErrorModal(msg){
-  var old=document.getElementById('errorModal');if(old)old.remove();
-  var m=document.createElement('div');
-  m.className='modal-overlay center';m.id='errorModal';m.style.display='flex';m.style.zIndex='4000';
-  m.onclick=function(e){if(e.target===m){m.remove();updateBodyScrollLock();}};
-  m.innerHTML='<div class="modal-content" onclick="event.stopPropagation()" style="text-align:center"><div style="font-size:40px">⚠️</div><h2 style="margin-top:6px;font-size:18px">Ошибка</h2><p class="muted" style="margin-top:8px;white-space:pre-wrap">'+esc(msg)+'</p><button class="btn" onclick="document.getElementById(\'errorModal\').remove();updateBodyScrollLock()">Понятно</button></div>';
-  document.body.appendChild(m);updateBodyScrollLock();
-}
+function setAccessCache(v){try{if(v)sessionStorage.setItem(ACCESS_KEY,'1');else sessionStorage.removeItem(ACCESS_KEY);}catch(e){}}
+function getAccessCache(){try{return sessionStorage.getItem(ACCESS_KEY)==='1';}catch(e){return false;}}
+function logout(){localStorage.removeItem(USER_KEY);setAccessCache(false);CURRENT_USER=null;ACCESS_VERIFIED=false;toggleDrawer(false);showLogin();}
 
 /* ═══════════════ СЕТЬ ═══════════════ */
 function updateNetBar(){
@@ -361,18 +233,88 @@ function api(name,payload){
     throw e;
   });
 }
-
-function sendOrderSmart(payload,onOk,onErr){
-  return api('orders-create',payload)
-    .then(function(r){if(onOk)onOk(r);return r;})
-    .catch(function(e){
-      var msg=(e&&e.message)?e.message:String(e||'Ошибка отправки');
-      showErrorModal('Сервер не принял заявку:\n\n'+msg);
-      if(onErr)onErr(e);
-      return null;
-    });
-}
 setInterval(updateNetBar,5000);
+
+/* ═══════════════ ВХОД / ПРОВЕРКА ДОСТУПА ═══════════════ */
+function showLogin(){
+  var nav=document.getElementById('mainNav');if(nav)nav.classList.add('hidden');
+  var hasTg=!!(TG&&TG.initData);
+  var html='<div class="card" style="text-align:center;margin-top:24px"><div class="login-emoji">🦅</div><h1 style="font-size:22px;margin-top:8px">Вход в КЫРАААН</h1>';
+  if(hasTg){
+    html+='<p class="muted" style="margin-top:8px">Вы вошли через Telegram. Нажмите «Подтвердить через бота», чтобы пройти проверку.</p>'
+      +'<button class="btn-tg" style="margin-top:16px" onclick="startBotPhoneVerify()">📱 Подтвердить через @'+esc(BOT_USERNAME)+'</button>'
+      +'<button class="btn" style="margin-top:8px" onclick="boot(true)">🔄 Проверить доступ</button>';
+  }else{
+    html+='<p class="muted" style="margin-top:8px">Приложение работает только внутри Telegram — откройте его через бота @'+esc(BOT_USERNAME)+'.</p>'
+      +'<a class="btn-tg" href="https://t.me/'+esc(BOT_USERNAME)+'?startapp" target="_blank">✈️ Открыть в Telegram</a>';
+  }
+  html+='<div id="loginErr" class="err"></div><div class="muted" style="margin-top:14px;font-size:11px">Ручной ввод номера отключён в целях безопасности</div></div>'
+    +'<div class="warn-banner" style="margin-top:16px">⚠️ '+esc(DISCLAIMER)+'</div>';
+  document.getElementById('app').innerHTML=html;
+}
+
+function showTelegramPhoneScreen(){
+  var nav=document.getElementById('mainNav');if(nav)nav.classList.add('hidden');
+  var tgU=(TG&&TG.initDataUnsafe&&TG.initDataUnsafe.user)||{};
+  document.getElementById('app').innerHTML=
+    '<div class="card" style="text-align:center;margin-top:24px"><div class="login-emoji">🦅</div><h1 style="font-size:22px;margin-top:8px">Здравствуйте, '+esc(tgU.first_name||'друг')+'!</h1>'
+    +'<p class="muted" style="margin-top:8px">Для доступа подтвердите номер через бота @'+esc(BOT_USERNAME)+'. После подтверждения вы автоматически вернётесь в приложение.</p>'
+    +'<button class="btn-tg" style="margin-top:16px" onclick="startBotPhoneVerify()">📱 Подтвердить через @'+esc(BOT_USERNAME)+'</button>'
+    +'<button class="btn-ghost" style="margin-top:8px" onclick="boot(true)">🔄 Проверить доступ</button>'
+    +'<div id="loginErr" class="err"></div></div>'
+    +'<div class="warn-banner" style="margin-top:16px">⚠️ '+esc(DISCLAIMER)+'</div>';
+}
+
+/* Открывает бота + автоматически опрашивает статус */
+var __phonePollTimer=null;
+function startBotPhoneVerify(){
+  var errEl=document.getElementById('loginErr');
+  if(errEl){errEl.textContent='';errEl.style.color='#FF6B6B';}
+  if(!TG||!TG.initData){if(errEl)errEl.textContent='Откройте приложение через Telegram';return;}
+  api('request-phone-verification',{}).then(function(){
+    var url='https://t.me/'+BOT_USERNAME+'?start=verify';
+    if(TG.openTelegramLink)TG.openTelegramLink(url);else window.open(url,'_blank');
+    if(errEl){errEl.style.color='#E8B84B';errEl.textContent='Открыли бота @'+BOT_USERNAME+'. Нажмите там «📱 Поделиться номером» и вернитесь сюда — вход произойдёт автоматически.';}
+    startPhonePolling();
+  }).catch(function(e){
+    if(errEl)errEl.textContent='Ошибка: '+e.message;
+  });
+}
+
+function startPhonePolling(){
+  if(__phonePollTimer)clearInterval(__phonePollTimer);
+  var attempts=40; // ~2 минуты
+  __phonePollTimer=setInterval(function(){
+    attempts--;
+    api('phone-status',{}).then(function(s){
+      if(s&&s.phone_verified_by_bot){
+        clearInterval(__phonePollTimer);__phonePollTimer=null;
+        toast('Номер подтверждён ✅');
+        boot(true);
+      }else if(attempts<=0){
+        clearInterval(__phonePollTimer);__phonePollTimer=null;
+      }
+    }).catch(function(){
+      if(attempts<=0){clearInterval(__phonePollTimer);__phonePollTimer=null;}
+    });
+  },3000);
+}
+
+function toast(m){
+  var t=document.getElementById('toast');
+  if(!t){t=document.createElement('div');t.id='toast';document.body.appendChild(t);}
+  t.className='toast';t.innerHTML='✅ '+esc(m);
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer=setTimeout(function(){t.className='hidden';},5000);
+}
+function showErrorModal(msg){
+  var old=document.getElementById('errorModal');if(old)old.remove();
+  var m=document.createElement('div');
+  m.className='modal-overlay center';m.id='errorModal';m.style.display='flex';m.style.zIndex='4000';
+  m.onclick=function(e){if(e.target===m){m.remove();updateBodyScrollLock();}};
+  m.innerHTML='<div class="modal-content" onclick="event.stopPropagation()" style="text-align:center"><div style="font-size:40px">⚠️</div><h2 style="margin-top:6px;font-size:18px">Ошибка</h2><p class="muted" style="margin-top:8px;white-space:pre-wrap">'+esc(msg)+'</p><button class="btn" onclick="document.getElementById(\'errorModal\').remove();updateBodyScrollLock()">Понятно</button></div>';
+  document.body.appendChild(m);updateBodyScrollLock();
+}
 
 /* ═══════════════ БЛОКИРОВКА СКРОЛЛА ═══════════════ */
 var ALL_MODAL_IDS=['placeModal','disclaimerModal','successModal','poolAlertModal','serviceFormModal','errorModal'];
@@ -644,6 +586,17 @@ function submitService(btn){
   var svcName=SERVICES[formSvc]||formSvc;
   if(btn)btn.disabled=true;
   sendOrderSmart(payload,function(){closeFormModal();render();showSuccessModal(svcName,addr);},function(){if(btn)btn.disabled=false;});
+}
+
+function sendOrderSmart(payload,onOk,onErr){
+  return api('orders-create',payload)
+    .then(function(r){if(onOk)onOk(r);return r;})
+    .catch(function(e){
+      var msg=(e&&e.message)?e.message:String(e||'Ошибка отправки');
+      showErrorModal('Сервер не принял заявку:\n\n'+msg);
+      if(onErr)onErr(e);
+      return null;
+    });
 }
 
 function showSuccessModal(svc,addr){
@@ -1014,7 +967,7 @@ function submitAd(btn){
 }
 
 /* ═══════════════ BOOT ═══════════════ */
-function boot(){
+function boot(force){
   if(!TG||!TG.initData){
     CURRENT_USER=null;ACCESS_VERIFIED=false;
     showLogin();return;
@@ -1028,31 +981,37 @@ function boot(){
     first_name:tgU.first_name||'Клиент',
     registered_via:'telegram'
   };
-  document.getElementById('app').innerHTML='<div class="card" style="text-align:center;padding:40px 20px"><div style="font-size:56px">🦅</div><p class="muted" style="margin-top:12px">Проверяем доступ...</p></div>';
+  // Если уже был успешный вход в этой сессии — не мигаем экраном загрузки
+  if(!getAccessCache() || force){
+    document.getElementById('app').innerHTML='<div class="card" style="text-align:center;padding:40px 20px"><div style="font-size:56px">🦅</div><p class="muted" style="margin-top:12px">Проверяем доступ...</p></div>';
+  }
   api('check-access',{}).then(function(r){
     if(!r||!r.ok){
-      ACCESS_VERIFIED=false;
+      ACCESS_VERIFIED=false;setAccessCache(false);
       showLogin();
       return;
     }
     if(r.needs_phone || !r.active){
-      ACCESS_VERIFIED=false;
+      ACCESS_VERIFIED=false;setAccessCache(false);
       showTelegramPhoneScreen();
+      // Запускаем фоновый опрос — вдруг пользователь уже подтвердил в боте
+      startPhonePolling();
       return;
     }
-    ACCESS_VERIFIED=true;
+    ACCESS_VERIFIED=true;setAccessCache(true);
     CURRENT_USER.phone=r.phone||(savedUser&&savedUser.phone)||null;
     saveUser(CURRENT_USER);
+    if(__phonePollTimer){clearInterval(__phonePollTimer);__phonePollTimer=null;}
     render();
   }).catch(function(e){
-    ACCESS_VERIFIED=false;
+    ACCESS_VERIFIED=false;setAccessCache(false);
     var app=document.getElementById('app');
     var msg=e&&e.message?e.message:String(e||'');
-    if(e&&e.status===403 || msg.indexOf('заблокирован')>=0){
+    if((e&&e.status===403) || msg.indexOf('заблокирован')>=0){
       app.innerHTML='<div class="card" style="text-align:center;padding:30px 20px"><div style="font-size:48px">🚫</div><h2 style="margin-top:8px">Доступ заблокирован</h2><p class="muted">Обратитесь в поддержку @'+esc(ADMIN_TG_USERNAME)+'</p><button class="btn" onclick="openSupport()">💬 Написать в поддержку</button></div>';
       return;
     }
-    app.innerHTML='<div class="card" style="text-align:center;padding:30px 20px"><div style="font-size:48px">⚠️</div><h2 style="margin-top:8px">Нет связи с сервером</h2><p class="muted">'+esc(msg)+'</p><button class="btn" onclick="boot()">Повторить</button></div>';
+    app.innerHTML='<div class="card" style="text-align:center;padding:30px 20px"><div style="font-size:48px">⚠️</div><h2 style="margin-top:8px">Нет связи с сервером</h2><p class="muted">'+esc(msg)+'</p><button class="btn" onclick="boot(true)">Повторить</button></div>';
   });
 }
 
