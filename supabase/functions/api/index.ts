@@ -1,78 +1,67 @@
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
+hereimport { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
-// --- ENV: читаем и опечатку, и правильное имя. || — пустая строка тоже считается отсутствующей ---
-const SUPABASE_URL =
-  Deno.env.get("PROJEC_URL") ||
-  Deno.env.get("PROJECT_URL") ||
-  Deno.env.get("SUPABASE_URL") || "";
+// ---------- ENV (с явной проверкой) ----------
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+const SERVICE_KEY  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const BOT_TOKEN    = Deno.env.get("BOT_TOKEN");
 
-const SERVICE_KEY =
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ||
-  Deno.env.get("SUPABESE_SERVICE_ROLE_KEY") || "";
+if (!SUPABASE_URL) throw new Error("Secret SUPABASE_URL is not set");
+if (!SERVICE_KEY)  throw new Error("Secret SUPABASE_SERVICE_ROLE_KEY is not set");
+if (!BOT_TOKEN)    throw new Error("Secret BOT_TOKEN is not set");
 
-const BOT_TOKEN = Deno.env.get("BOT_TOKEN") || "";
-const TG_WEBHOOK_SECRET = Deno.env.get("TG_WEBHOOK_SECRET") || "";
+const supabase = createClient(SUPABASE_URL, SERVICE_KEY, {
+  auth: { persistSession: false },
+});
 
-if (!SUPABASE_URL || !SERVICE_KEY || !BOT_TOKEN) {
-  throw new Error("Missing env: PROJECT_URL / SUPABASE_SERVICE_ROLE_KEY / BOT_TOKEN");
-}
-
-const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
-
-const AUTH_MAX_AGE = 86400;
-const CODE_TTL_SEC = 60;
-const PAGE_LIMIT = 100;
-const CATALOG_LIMIT = 500;
-
+// ---------- CORS ----------
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
-  "Access-Control-Max-Age": "86400",
 };
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...CORS, "Content-Type": "application/json" },
+  });
 }
 
+// ---------- Telegram initData verify ----------
 const enc = new TextEncoder();
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
 async function hmac(keyBytes: Uint8Array, dataBytes: Uint8Array) {
-  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, dataBytes));
-}
-
-function timingSafeEqual(a: string, b: string) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
 }
 
 async function verifyInitData(initData: string) {
   if (!initData) return { ok: false, reason: "initData отсутствует" };
-  if (!BOT_TOKEN) return { ok: false, reason: "BOT_TOKEN не задан" };
 
   const params = new URLSearchParams(initData);
   const hash = params.get("hash");
   if (!hash) return { ok: false, reason: "hash отсутствует" };
 
-  const authDate = Number(params.get("auth_date") || 0);
-  if (!authDate) return { ok: false, reason: "auth_date отсутствует" };
-  if (Math.floor(Date.now() / 1000) - authDate > AUTH_MAX_AGE) {
-    return { ok: false, reason: "initData просрочен" };
-  }
-
   params.delete("hash");
   const keys = [...params.keys()].sort();
   const check = keys.map((k) => `${k}=${params.get(k)}`).join("\n");
+
   const secret = await hmac(enc.encode("WebAppData"), enc.encode(BOT_TOKEN));
   const calc = hex(await hmac(secret, enc.encode(check)));
 
-  if (!timingSafeEqual(calc.toLowerCase(), hash.toLowerCase())) {
-    return { ok: false, reason: "подпись initData не совпала" };
+  if (calc !== hash) return { ok: false, reason: "подпись initData не совпала" };
+
+  const authDate = Number(params.get("auth_date") || 0);
+  if (authDate && Math.floor(Date.now() / 1000) - authDate > 86400) {
+    return { ok: false, reason: "initData просрочен" };
   }
 
   let user: Record<string, any> = {};
@@ -80,101 +69,105 @@ async function verifyInitData(initData: string) {
   return { ok: true, user };
 }
 
-async function getUserPhone(tgId: number) {
-  const { data } = await supabase.from("users").select("phone, phone_verified_by_bot").eq("tg_id", tgId).maybeSingle();
-  return data || null;
-}
-
 async function verifiedUser(body: Record<string, any>) {
   const v = await verifyInitData(String(body?.initData || ""));
-  if (!v.ok) return { verified: false, reason: v.reason, tgId: null, phone: null, phoneVerified: false, username: null, firstName: null };
+  if (!v.ok) {
+    return { verified: false, reason: v.reason, tgId: null, phone: null, username: null, firstName: null };
+  }
 
   const tgU = v.user || {};
   const tgId = Number(tgU.id || 0) || null;
   const username = tgU.username || null;
   const firstName = tgU.first_name || "Клиент";
   let phone: string | null = null;
-  let phoneVerified = false;
 
   if (tgId) {
-    const data = await getUserPhone(tgId);
-    if (data?.phone && data?.phone_verified_by_bot) {
-      phone = data.phone;
-      phoneVerified = true;
-    }
+    const { data } = await supabase
+      .from("users")
+      .select("phone, phone_verified_by_bot")
+      .eq("tg_id", tgId)
+      .maybeSingle();
+    if (data?.phone && data?.phone_verified_by_bot) phone = data.phone;
   }
-  return { verified: true, tgId, phone, phoneVerified, username, firstName };
+  return { verified: true, tgId, phone, username, firstName };
 }
 
+// ---------- Ban check ----------
 async function isBanned(tgId: number | null, phone: string | null) {
   if (tgId) {
-    const { data } = await supabase.from("banned_users").select("tg_id").eq("tg_id", tgId).maybeSingle();
+    const { data } = await supabase
+      .from("banned_users").select("tg_id").eq("tg_id", tgId).maybeSingle();
     if (data) return true;
   }
-  if (phone) {
-    const { data } = await supabase.from("banned_users").select("phone").eq("phone", phone).maybeSingle();
+  if (phone && phone.trim() !== "") {
+    const { data } = await supabase
+      .from("banned_users").select("phone").eq("phone", phone.trim()).maybeSingle();
     if (data) return true;
   }
   return false;
 }
 
-async function log(tgId: number | null, phone: string | null, username: string | null, action: string, req: Request) {
+// ---------- Access log (реальный req прокидывается) ----------
+async function log(
+  tgId: number | null,
+  phone: string | null,
+  username: string | null,
+  action: string,
+  req: Request | null,
+) {
   try {
     await supabase.from("access_logs").insert({
-      tg_id: tgId, phone, username, action,
-      ip: req.headers.get("x-forwarded-for") || "",
-      user_agent: req.headers.get("user-agent") || "",
+      tg_id: tgId,
+      phone,
+      username,
+      action,
+      ip: req?.headers.get("x-forwarded-for") || "",
+      user_agent: req?.headers.get("user-agent") || "",
       created_at: new Date().toISOString(),
     });
   } catch (_) {}
 }
 
-const BOARDS: Record<string, string> = { workers: "workers", pool: "pool_chat", taxi: "intercity_taxi", ads: "board_ad" };
-const ALLOWED_SERVICES = new Set(Object.values(BOARDS));
+// ---------- Order insert с фолбэком ----------
+const BOARD_MAP: Record<string, string> = {
+  workers: "workers",
+  pool: "pool_chat",
+  taxi: "intercity_taxi",
+  ads: "board_ad",
+};
 
 async function insertOrder(row: Record<string, any>) {
   let res = await supabase.from("orders").insert(row).select("*").single();
-  let degraded = false;
   if (res.error && /column .* does not exist/i.test(res.error.message)) {
-    console.warn("insertOrder fallback, schema mismatch:", res.error.message);
-    degraded = true;
     const minimal = {
-      service_id: row.service_id, address: row.address,
-      variant_id: row.variant_id ?? null, status: row.status ?? "NEW",
-      client_phone: row.client_phone ?? null,
-      client_tg_id: row.client_tg_id ?? null,
+      service_id: row.service_id,
+      address: row.address,
+      variant_id: row.variant_id ?? null,
+      status: row.status ?? "NEW",
       created_at: row.created_at ?? new Date().toISOString(),
     };
     res = await supabase.from("orders").insert(minimal).select("*").single();
   }
-  return { res, degraded };
+  return res;
 }
 
-function normalizePhone(raw: string): string | null {
-  let phone = String(raw || "").replace(/\D/g, "");
-  phone = phone.replace(/^00/, "");
-  if (phone.startsWith("996")) phone = "+" + phone;
-  else if (phone.length === 9) phone = "+996" + phone;
-  else if (phone.length === 10 && phone.startsWith("0")) phone = "+996" + phone.slice(1);
-  else if (!phone.startsWith("+")) phone = "+" + phone;
-  if (!/^\+\d{10,15}$/.test(phone)) return null;
-  return phone;
-}
-
+// ---------- Telegram send ----------
 async function tgSend(chatId: number, text: string, replyMarkup?: any) {
-  if (!BOT_TOKEN) return;
   try {
-    const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", reply_markup: replyMarkup }),
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: "HTML",
+        reply_markup: replyMarkup,
+      }),
     });
-    if (!r.ok) console.warn("tgSend failed:", r.status, await r.text());
-  } catch (e) {
-    console.warn("tgSend error:", e);
-  }
+  } catch (_) {}
 }
 
+// ---------- Telegram webhook handler ----------
 async function handleUpdate(update: any, req: Request) {
   const msg = update?.message;
   if (!msg) return { ok: true };
@@ -185,34 +178,61 @@ async function handleUpdate(update: any, req: Request) {
   const firstName = msg.from?.first_name || "Клиент";
   if (!chatId || !tgId) return { ok: true };
 
+  // Пользователь поделился контактом
   if (msg.contact?.phone_number) {
-    const phone = normalizePhone(msg.contact.phone_number);
-    if (!phone) {
-      await tgSend(chatId, `❌ Не удалось распознать номер. Попробуйте ещё раз.`);
-      return { ok: false, error: "bad phone" };
-    }
+    let phone = String(msg.contact.phone_number || "").replace(/\D/g, "");
+    if (phone.startsWith("996")) phone = "+" + phone;
+    else if (phone.length === 9) phone = "+996" + phone;
+    else if (!phone.startsWith("+")) phone = "+" + phone;
 
     await supabase.from("users").upsert(
-      { tg_id: tgId, username, first_name: firstName, phone, phone_verified_by_bot: true, updated_at: new Date().toISOString() },
+      {
+        tg_id: tgId,
+        username,
+        first_name: firstName,
+        phone,
+        phone_verified_by_bot: true,
+        updated_at: new Date().toISOString(),
+      },
       { onConflict: "tg_id" },
     );
+
     await supabase.from("phone_verifications").update({ verified: true }).eq("tg_id", tgId);
+
+    // Реальный req прокидывается — IP/UA попадут в лог
     await log(tgId, phone, username, "phone_verified_by_bot", req);
-    await tgSend(chatId, `✅ Номер <b>${phone}</b> подтверждён!\n\nВернитесь в Mini App и нажмите «Проверить доступ».`);
+
+    await tgSend(
+      chatId,
+      `✅ Номер <b>${phone}</b> подтверждён!\n\nВернитесь в Mini App и нажмите «Проверить доступ».`,
+    );
     return { ok: true };
   }
 
-  const kb = { keyboard: [[{ text: "📱 Поделиться номером", request_contact: true }]], resize_keyboard: true, one_time_keyboard: true };
+  const kb = {
+    keyboard: [[{ text: "📱 Поделиться номером", request_contact: true }]],
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
 
   if (text.startsWith("/start")) {
-    await tgSend(chatId, `🦅 Добро пожаловать в КЫРАААН!\n\nНажмите кнопку ниже, чтобы подтвердить номер и открыть приложение:`, kb);
+    await tgSend(
+      chatId,
+      `🦅 Добро пожаловать в КЫРАААН!\n\nНажмите кнопку ниже, чтобы подтвердить номер и открыть приложение:`,
+      kb,
+    );
     return { ok: true };
   }
 
-  await tgSend(chatId, `Нажмите «📱 Поделиться номером», чтобы подтвердить доступ к КЫРАААН.`, kb);
+  await tgSend(
+    chatId,
+    `Нажмите «📱 Поделиться номером», чтобы подтвердить доступ к КЫРАААН.`,
+    kb,
+  );
   return { ok: true };
 }
 
+// ---------- СЕРВЕР ----------
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
 
@@ -223,68 +243,97 @@ serve(async (req: Request) => {
     let body: Record<string, any> = {};
     if (req.method !== "GET") {
       const txt = await req.text();
-      if (txt) { try { body = JSON.parse(txt); } catch (_) { body = {}; } }
+      if (txt) {
+        try { body = JSON.parse(txt); } catch (_) { body = {}; }
+      }
     } else {
       body = Object.fromEntries(url.searchParams.entries());
     }
 
-    if (seg === "webhook" || seg === "telegram") {
-      const got = req.headers.get("x-telegram-bot-api-secret-token") ?? "";
-      if (!TG_WEBHOOK_SECRET || got !== TG_WEBHOOK_SECRET) {
-        return json({ ok: false, error: "bad webhook secret" }, 401);
-      }
+    // Telegram webhook (update приходит напрямую)
+    if (body.message || body.callback_query || body.edited_message) {
       return json(await handleUpdate(body, req));
     }
-    if (body.message) return json(await handleUpdate(body, req));
+    if (seg === "webhook" || seg === "telegram") {
+      return json(await handleUpdate(body, req));
+    }
 
+    // Роутинг action
     let action = String(body.action || "").trim();
     if (!action || action === "api") action = seg;
     if (!action || action === "api") {
-      return json({ ok: true, service: "KIRAAN API", routes: ["orders-create","orders-my","orders-complete","orders-delete","board-list","catalog-list","auth-telegram","request-phone-verification","phone-status","check-access","webhook"] });
+      return json({
+        ok: true,
+        service: "KIRAAN API",
+        routes: [
+          "orders-create",
+          "orders-my",
+          "orders-complete",
+          "orders-delete",
+          "board-list",
+          "catalog-list",
+          "auth-telegram",
+          "request-phone-verification",
+          "phone-status",
+          "check-access",
+          "webhook",
+        ],
+      });
     }
 
+    // Проверка пользователя
     const u = await verifiedUser(body);
     const PUBLIC = new Set(["request-phone-verification", "check-access", "auth-telegram"]);
-    if (!u.verified && !PUBLIC.has(action)) return json({ ok: false, error: "Не подтверждён вход через Telegram (" + u.reason + ")" }, 401);
-    if (u.verified && await isBanned(u.tgId, u.phone)) {
+    if (!u.verified && !PUBLIC.has(action)) {
+      return json(
+        { ok: false, error: "Не подтверждён вход через Telegram (" + u.reason + ")" },
+        401,
+      );
+    }
+
+    if (u.verified && (await isBanned(u.tgId, u.phone))) {
       await log(u.tgId, u.phone, u.username, `banned:${action}`, req);
       return json({ ok: false, error: "Доступ заблокирован. Обратитесь в поддержку." }, 403);
     }
 
+    // ---------- ROUTES ----------
+
     if (action === "catalog-list") {
       try {
-        const { data, error } = await supabase.from("catalog").select("*").limit(CATALOG_LIMIT);
+        const { data, error } = await supabase.from("catalog").select("*").limit(500);
         if (!error && Array.isArray(data)) return json({ ok: true, sections: data });
       } catch (_) {}
       return json({ ok: true, sections: [] });
     }
 
     if (action === "orders-create") {
-      const serviceId = String(body.service_id || "");
-      if (!ALLOWED_SERVICES.has(serviceId)) return json({ ok: false, error: "bad service_id" }, 400);
-      const address = String(body.address ?? "").slice(0, 500);
       const row: Record<string, any> = {
-        service_id: serviceId,
-        hunter: null,
-        address,
-        variant_id: body.variant_id ? String(body.variant_id).slice(0, 100) : null,
+        service_id: body.service_id || "unknown",
+        hunter: body.hunter ?? null,
+        address: body.address ?? "",
+        variant_id: body.variant_id ?? null,
         status: "NEW",
         client_phone: u.phone,
         client_tg_id: u.tgId,
         created_at: new Date().toISOString(),
       };
       if (body.departure_at) row.departure_at = body.departure_at;
-      const { res, degraded } = await insertOrder(row);
-      if (res.error) return json({ ok: false, error: `DB insert error: ${res.error.message}` }, 500);
-      return json({ ok: true, id: res.data?.id ?? null, order: res.data ?? row, ...(degraded ? { warning: "degraded insert" } : {}) });
+
+      const { data, error } = await insertOrder(row);
+      if (error) return json({ ok: false, error: `DB insert error: ${error.message}` }, 500);
+      return json({ ok: true, id: data?.id ?? null, order: data ?? row });
     }
 
     if (action === "orders-my") {
       const limit = Math.min(Number(body.limit) || 50, 100);
-      let q = supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(limit);
+      let q = supabase
+        .from("orders").select("*")
+        .order("created_at", { ascending: false })
+        .limit(limit);
       if (u.tgId) q = q.eq("client_tg_id", u.tgId);
-      else if (u.phone && u.phoneVerified) q = q.eq("client_phone", u.phone);
+      else if (u.phone) q = q.eq("client_phone", u.phone);
       else return json({ ok: true, orders: [] });
+
       const { data, error } = await q;
       if (error) return json({ ok: true, orders: [], warning: error.message });
       return json({ ok: true, orders: data || [] });
@@ -292,57 +341,93 @@ serve(async (req: Request) => {
 
     if (action === "orders-complete") {
       if (!body.order_id) return json({ ok: false, error: "order_id required" }, 400);
-      if (!u.tgId) return json({ ok: false, error: "unauthorized" }, 401);
-      const { data: existing } = await supabase.from("orders").select("id, status").eq("id", body.order_id).eq("client_tg_id", u.tgId).maybeSingle();
-      if (!existing) return json({ ok: false, error: "order not found" }, 404);
-      if (existing.status === "DONE") return json({ ok: false, error: "already done" }, 409);
-      const { data, error } = await supabase.from("orders")
+
+      // Пробуем по tgId
+      let res = await supabase
+        .from("orders")
         .update({ status: "DONE", completed_at: new Date().toISOString() })
         .eq("id", body.order_id)
         .eq("client_tg_id", u.tgId)
         .select("*").single();
-      if (error) return json({ ok: false, error: error.message }, 500);
-      return json({ ok: true, order: data });
+
+      // Фолбэк по phone (легаси-заказы без client_tg_id)
+      if (res.error && u.phone) {
+        res = await supabase
+          .from("orders")
+          .update({ status: "DONE", completed_at: new Date().toISOString() })
+          .eq("id", body.order_id)
+          .eq("client_phone", u.phone)
+          .select("*").single();
+      }
+
+      if (res.error) return json({ ok: false, error: res.error.message }, 500);
+      return json({ ok: true, order: res.data });
     }
 
     if (action === "orders-delete") {
       if (!body.order_id) return json({ ok: false, error: "order_id required" }, 400);
-      if (!u.tgId) return json({ ok: false, error: "unauthorized" }, 401);
-      const { data: existing } = await supabase.from("orders").select("id, status").eq("id", body.order_id).eq("client_tg_id", u.tgId).maybeSingle();
-      if (!existing) return json({ ok: false, error: "order not found" }, 404);
-      if (existing.status !== "NEW") return json({ ok: false, error: "cannot delete non-NEW order" }, 409);
-      const { error } = await supabase.from("orders").delete().eq("id", body.order_id).eq("client_tg_id", u.tgId);
-      if (error) return json({ ok: false, error: error.message }, 500);
+
+      let res = await supabase
+        .from("orders").delete()
+        .eq("id", body.order_id)
+        .eq("client_tg_id", u.tgId);
+
+      // Фолбэк по phone
+      if ((!res.error) && u.phone) {
+        // Проверим: если по tgId ничего не удалилось — пробуем по phone
+        const { data: check } = await supabase
+          .from("orders").select("id").eq("id", body.order_id).maybeSingle();
+        if (check) {
+          res = await supabase
+            .from("orders").delete()
+            .eq("id", body.order_id)
+            .eq("client_phone", u.phone);
+        }
+      }
+
+      if (res.error) return json({ ok: false, error: res.error.message }, 500);
       return json({ ok: true });
     }
 
     if (action === "board-list") {
       const board = String(body.board || "");
-      const serviceId = BOARDS[board] || "";
+      const serviceId = BOARD_MAP[board] || board;
       if (!serviceId) return json({ ok: true, items: [] });
-      const offset = Math.max(Number(body.offset) || 0, 0);
-      const limit = Math.min(Number(body.limit) || PAGE_LIMIT, PAGE_LIMIT);
-      let q = supabase.from("orders").select("id, service_id, address, variant_id, status, hunter, departure_at, created_at, completed_at").eq("service_id", serviceId)
-        .order("created_at", { ascending: false }).range(offset, offset + limit - 1);
-      if (board === "ads" && body.filter) q = q.eq("variant_id", body.filter);
+
+      let q = supabase
+        .from("orders")
+        .select("id, service_id, address, variant_id, status, hunter, departure_at, created_at, completed_at")
+        .eq("service_id", serviceId)
+        .order("created_at", { ascending: false })
+        .limit(100);
+
+      if (serviceId === "board_ad" && body.filter) {
+        q = q.eq("variant_id", body.filter);
+      }
+
       const { data, error } = await q;
       if (error) return json({ ok: true, items: [], warning: error.message });
-      return json({ ok: true, items: data || [], offset, limit });
+      return json({ ok: true, items: data || [] });
     }
 
     if (action === "auth-telegram") {
-      if (!u.verified || !u.tgId) return json({ ok: true, phone: null, verified: false });
-      if (await isBanned(u.tgId, u.phone)) return json({ ok: false, error: "Доступ заблокирован" }, 403);
-      const data = await getUserPhone(u.tgId);
-      return json({ ok: true, phone: data?.phone || null, verified: !!(data?.phone && data?.phone_verified_by_bot) });
+      if (!u.verified || !u.tgId) {
+        return json({ ok: true, phone: null, verified: false });
+      }
+      const { data } = await supabase
+        .from("users").select("phone, phone_verified_by_bot, is_banned")
+        .eq("tg_id", u.tgId).maybeSingle();
+      if (data?.is_banned) return json({ ok: false, error: "Доступ заблокирован" }, 403);
+      return json({
+        ok: true,
+        phone: data?.phone || null,
+        verified: !!(data?.phone && data?.phone_verified_by_bot),
+      });
     }
 
     if (action === "request-phone-verification") {
-      if (!u.verified || !u.tgId) return json({ ok: false, error: "Откройте через Telegram" }, 401);
-      const { data: last } = await supabase.from("phone_verifications").select("created_at").eq("tg_id", u.tgId).maybeSingle();
-      if (last?.created_at) {
-        const age = (Date.now() - new Date(last.created_at).getTime()) / 1000;
-        if (age < CODE_TTL_SEC) return json({ ok: false, error: "Подождите минуту перед повторным запросом" }, 429);
+      if (!u.verified || !u.tgId) {
+        return json({ ok: false, error: "Откройте через Telegram" }, 401);
       }
       const code = String(Math.floor(100000 + Math.random() * 900000));
       await supabase.from("phone_verifications").upsert(
@@ -354,23 +439,54 @@ serve(async (req: Request) => {
     }
 
     if (action === "phone-status") {
-      if (!u.verified || !u.tgId) return json({ ok: true, phone_verified_by_bot: false });
-      const data = await getUserPhone(u.tgId);
+      if (!u.verified || !u.tgId) {
+        return json({ ok: true, phone_verified_by_bot: false });
+      }
+      const { data } = await supabase
+        .from("users").select("phone, phone_verified_by_bot")
+        .eq("tg_id", u.tgId).maybeSingle();
       const ok = !!(data?.phone && data?.phone_verified_by_bot);
       return json({ ok: true, phone_verified_by_bot: ok, phone: ok ? data.phone : null });
     }
 
+    // check-access: возвращает 200 даже при неподтверждённом юзере (Mini App не должен ловить 401)
     if (action === "check-access") {
-      if (!u.verified || !u.tgId) return json({ ok: false, needs_phone: true, error: "Не подтверждён Telegram" }, 401);
-      if (await isBanned(u.tgId, u.phone)) return json({ ok: false, error: "Доступ заблокирован" }, 403);
-      const data = await getUserPhone(u.tgId);
+      if (!u.verified || !u.tgId) {
+        return json({
+          ok: true,
+          active: false,
+          plan: "free",
+          user_id: null,
+          phone: null,
+          needs_phone: true,
+          needs_subscribe: false,
+          reason: u.reason || "Не подтверждён Telegram",
+        });
+      }
+      if (await isBanned(u.tgId, u.phone)) {
+        return json({ ok: false, error: "Доступ заблокирован" }, 403);
+      }
+      const { data } = await supabase
+        .from("users").select("phone, phone_verified_by_bot")
+        .eq("tg_id", u.tgId).maybeSingle();
       const hasPhone = !!(data?.phone && data?.phone_verified_by_bot);
-      return json({ ok: true, active: hasPhone, plan: "free", user_id: u.tgId, phone: hasPhone ? data.phone : null, needs_phone: !hasPhone, needs_subscribe: false });
+      return json({
+        ok: true,
+        active: hasPhone,
+        plan: "free",
+        user_id: u.tgId,
+        phone: hasPhone ? data.phone : null,
+        needs_phone: !hasPhone,
+        needs_subscribe: false,
+      });
     }
 
     return json({ ok: false, error: `Unknown action: ${action}` }, 404);
   } catch (e) {
     console.error("Fatal API error:", e);
-    return json({ ok: false, error: "Internal error" }, 500);
+    return json(
+      { ok: false, error: e instanceof Error ? e.message : String(e) },
+      500,
+    );
   }
 });
