@@ -1,9 +1,9 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "https://iwvnouwbwmiiegqsagju.supabase.co";
-const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-const BOT_TOKEN = Deno.env.get("BOT_TOKEN") ?? "";
+const SUPABASE_URL = Deno.env.get("PROJEC_URL")!;
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const BOT_TOKEN = Deno.env.get("BOT_TOKEN")!;
 
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 
@@ -42,7 +42,7 @@ async function verifyInitData(initData: string) {
   if (calc !== hash) return { ok: false, reason: "подпись initData не совпала" };
 
   const authDate = Number(params.get("auth_date") || 0);
-  if (authDate && Math.floor(Date.now() / 1000) - authDate > 86400 * 7) {
+  if (authDate && Math.floor(Date.now() / 1000) - authDate > 86400) {
     return { ok: false, reason: "initData просрочен" };
   }
 
@@ -226,14 +226,16 @@ serve(async (req: Request) => {
       if (!body.order_id) return json({ ok: false, error: "order_id required" }, 400);
       const { data, error } = await supabase.from("orders")
         .update({ status: "DONE", completed_at: new Date().toISOString() })
-        .eq("id", body.order_id).select("*").single();
+        .eq("id", body.order_id)
+        .eq("client_tg_id", u.tgId)
+        .select("*").single();
       if (error) return json({ ok: false, error: error.message }, 500);
       return json({ ok: true, order: data });
     }
 
     if (action === "orders-delete") {
       if (!body.order_id) return json({ ok: false, error: "order_id required" }, 400);
-      const { error } = await supabase.from("orders").delete().eq("id", body.order_id);
+      const { error } = await supabase.from("orders").delete().eq("id", body.order_id).eq("client_tg_id", u.tgId);
       if (error) return json({ ok: false, error: error.message }, 500);
       return json({ ok: true });
     }
@@ -242,7 +244,7 @@ serve(async (req: Request) => {
       const board = String(body.board || "");
       const serviceId = BOARD_MAP[board] || board;
       if (!serviceId) return json({ ok: true, items: [] });
-      let q = supabase.from("orders").select("*").eq("service_id", serviceId)
+      let q = supabase.from("orders").select("id, service_id, address, variant_id, status, hunter, departure_at, created_at, completed_at").eq("service_id", serviceId)
         .order("created_at", { ascending: false }).limit(100);
       if (board === "ads" && body.filter) q = q.eq("variant_id", body.filter);
       const { data, error } = await q;
@@ -264,7 +266,8 @@ serve(async (req: Request) => {
         { tg_id: u.tgId, code, created_at: new Date().toISOString(), verified: false },
         { onConflict: "tg_id" },
       );
-      return json({ ok: true, code });
+      await tgSend(u.tgId, `🔐 Ваш код для КЫРАААН: <b>${code}</b>\n\nНикому не передавайте его.`);
+      return json({ ok: true });
     }
 
     if (action === "phone-status") {
@@ -286,4 +289,5 @@ serve(async (req: Request) => {
   } catch (e) {
     console.error("Fatal API error:", e);
     return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
-  };
+  }
+});
